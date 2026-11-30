@@ -1,14 +1,20 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useNuxtApp } from '#app'
 import {
   useExternalPlatformsApi,
-  type ExternalPlatform, type ConfigField, type FieldType, type PlatformProcess, type ProcessDirection,
+  type ExternalPlatform, type ConfigField, type FieldType, type PlatformProcess, type ProcessDirection, type SyncResult,
+  type GatewayOperation,
 } from '@/composables/useExternalPlatformsApi'
+import PlatformCredentials from '@/components/external-platforms/PlatformCredentials.vue'
+import PlatformTenants from '@/components/external-platforms/PlatformTenants.vue'
+import PlatformRequests from '@/components/external-platforms/PlatformRequests.vue'
 
 // One external platform: its configuration (the fields it needs and their
-// values) and the processes its integration is meant to cover.
+// values) and the processes its integration is meant to cover — and its way
+// in, held by integration-service: credentials, tenants and the requests it
+// made (the dashboard).
 
 const api = useExternalPlatformsApi()
 const route = useRoute()
@@ -34,6 +40,42 @@ const DIRECTIONS: { value: ProcessDirection; title: string; icon: string; hint: 
   { value: 'both', title: 'Both ways', icon: 'mdi-swap-horizontal', hint: 'Goes both ways' },
 ]
 const directionOf = (d: ProcessDirection) => DIRECTIONS.find(x => x.value === d) ?? DIRECTIONS[0]
+
+// ── Tabs (kept in ?tab= so a tab can be linked to) ──────────────────────────
+const TABS = [
+  { value: 'setup', title: 'Setup', icon: 'mdi-cog-outline' },
+  { value: 'credentials', title: 'Credentials', icon: 'mdi-key-variant' },
+  { value: 'tenants', title: 'Tenants', icon: 'mdi-domain' },
+  { value: 'requests', title: 'Requests', icon: 'mdi-chart-timeline-variant' },
+]
+const tab = ref(TABS.some(t => t.value === route.query.tab) ? String(route.query.tab) : 'setup')
+watch(tab, (value) => {
+  router.replace({ query: { ...route.query, tab: value === 'setup' ? undefined : value } })
+})
+
+// ── The push to integration-service ─────────────────────────────────────────
+// A failed push leaves the platform's way in out of date there (its name, or
+// whether it is switched on); shown until a push succeeds.
+const syncFailure = ref<string | null>(null)
+const syncing = ref(false)
+
+function noteSync(result: SyncResult | null | undefined) {
+  if (!result) return
+  syncFailure.value = result.synced ? null : (result.error || 'Unknown error.')
+}
+
+async function pushAgain() {
+  syncing.value = true
+  try {
+    noteSync(await api.sync(platformId.value))
+    $showToast(syncFailure.value ? 'Still could not reach the integration service.' : 'Pushed to the integration service.')
+  } catch (e: any) {
+    noteSync(e?.response?.data?.integration_service ?? { synced: false, error: e?.response?.data?.message || 'Request failed.' })
+    $showToast('Still could not reach the integration service.')
+  } finally {
+    syncing.value = false
+  }
+}
 
 const loading = ref(true)
 const platform = ref<ExternalPlatform | null>(null)
@@ -84,14 +126,16 @@ async function saveDetails() {
   savingDetails.value = true
   detailsErrors.value = {}
   try {
-    apply(await api.updateDetails(platformId.value, {
+    const saved = await api.updateDetails(platformId.value, {
       name: details.value.name.trim(),
       category: details.value.category,
       description: details.value.description.trim() || null,
       is_active: details.value.is_active,
-    }))
+    })
+    apply(saved)
+    noteSync(saved.integration_service)
     detailsDialog.value = false
-    $showToast('Details saved.')
+    $showToast(syncFailure.value ? 'Details saved here, but not pushed to the integration service.' : 'Details saved.')
   } catch (e: any) {
     detailsErrors.value = e?.response?.data?.errors ?? {}
     $showToast(e?.response?.data?.message || 'Failed to save the details.')
@@ -104,7 +148,7 @@ const deleting = ref(false)
 async function removePlatform() {
   const p = platform.value
   if (!p) return
-  if (!confirm(`Delete ${p.name}? Its configuration and processes are removed with it. This cannot be undone.`)) return
+  if (!confirm(`Delete ${p.name}? Its configuration and processes are removed with it, and its credentials stop working at once. This cannot be undone.`)) return
   deleting.value = true
   try {
     await api.destroy(p.id)
@@ -212,24 +256,51 @@ const processDialog = ref(false)
 const editingProcess = ref<PlatformProcess | null>(null)
 const savingProcess = ref(false)
 const processErrors = ref<Record<string, string[]>>({})
-const processForm = ref({ name: '', description: '', direction: 'outbound' as ProcessDirection, is_enabled: true })
+const processForm = ref({ name: '', description: '', direction: 'outbound' as ProcessDirection, operation: null as string | null, is_enabled: true })
 const togglingProcess = ref<number | null>(null)
 const removingProcess = ref<number | null>(null)
+
+// The gateway operations a process can switch on (from integration-service),
+// loaded the first time the form opens.
+const operations = ref<GatewayOperation[]>([])
+const operationsError = ref('')
+const loadingOperations = ref(false)
+async function loadOperations() {
+  if (operations.value.length || loadingOperations.value) return
+  loadingOperations.value = true
+  operationsError.value = ''
+  try {
+    operations.value = await api.operations(platform.value?.v3_target)
+  } catch (e: any) {
+    operationsError.value = e?.response?.data?.message || 'Could not load the operations.'
+  } finally {
+    loadingOperations.value = false
+  }
+}
+const operationItems = computed(() => operations.value.map(o => ({ value: o.operation, title: o.operation, subtitle: o.description })))
+const operationDescription = (code: string | null) => operations.value.find(o => o.operation === code)?.description ?? ''
 
 function openProcess(p: PlatformProcess | null = null) {
   editingProcess.value = p
   processForm.value = p
-    ? { name: p.name, description: p.description ?? '', direction: p.direction, is_enabled: p.is_enabled }
-    : { name: '', description: '', direction: 'outbound', is_enabled: true }
+    ? { name: p.name, description: p.description ?? '', direction: p.direction, operation: p.operation, is_enabled: p.is_enabled }
+    : { name: '', description: '', direction: 'outbound', operation: null, is_enabled: true }
   processErrors.value = {}
   processDialog.value = true
+  loadOperations()
 }
+
+// A gateway operation is something the platform sends us.
+watch(() => processForm.value.operation, (op) => {
+  if (op && processForm.value.direction === 'outbound') processForm.value.direction = 'inbound'
+})
 
 async function saveProcess() {
   const payload = {
     name: processForm.value.name.trim(),
     description: processForm.value.description.trim() || null,
     direction: processForm.value.direction,
+    operation: processForm.value.operation || null,
     is_enabled: processForm.value.is_enabled,
   }
   savingProcess.value = true
@@ -293,12 +364,16 @@ onMounted(load)
             <v-chip :color="CATEGORY_COLORS[platform.category] || 'grey'" size="small" variant="tonal" label class="text-capitalize">
               {{ platform.category }}
             </v-chip>
+            <v-chip size="small" variant="tonal" label prepend-icon="mdi-layers-triple-outline"
+              :title="`Integrated to the ${platform.v3_target_label} system`">
+              {{ platform.v3_target_label }}
+            </v-chip>
             <v-chip :color="platform.is_active ? 'success' : 'error'" size="small" variant="tonal" label>
               {{ platform.is_active ? 'Active' : 'Inactive' }}
             </v-chip>
           </div>
           <p class="textSecondary mb-1">{{ platform.description || 'No description.' }}</p>
-          <p class="text-caption textSecondary mb-0">ID: <code>{{ platform.id }}</code></p>
+          <p class="text-caption textSecondary mb-0">ID: <code>{{ platform.code }}</code></p>
         </div>
         <div class="d-flex ga-2">
           <v-btn variant="tonal" prepend-icon="mdi-pencil" @click="openDetails">Edit details</v-btn>
@@ -306,6 +381,22 @@ onMounted(load)
         </div>
       </div>
 
+      <v-alert v-if="syncFailure" type="warning" variant="tonal" class="mb-4">
+        <div class="d-flex flex-wrap align-center ga-3">
+          <span class="flex-grow-1">
+            Saved here, but the integration service did not get the change ({{ syncFailure }}). Until it does, the platform's
+            name or on/off switch there is out of date.
+          </span>
+          <v-btn variant="flat" color="warning" size="small" :loading="syncing" @click="pushAgain">Push again</v-btn>
+        </div>
+      </v-alert>
+
+      <v-tabs v-model="tab" color="primary" class="mb-4">
+        <v-tab v-for="t in TABS" :key="t.value" :value="t.value" :prepend-icon="t.icon">{{ t.title }}</v-tab>
+      </v-tabs>
+
+      <v-window v-model="tab">
+      <v-window-item value="setup">
       <v-row>
         <!-- Configuration -->
         <v-col cols="12" lg="5">
@@ -387,6 +478,10 @@ onMounted(load)
                       <v-chip size="x-small" variant="tonal" label :prepend-icon="directionOf(p.direction).icon" :title="directionOf(p.direction).hint">
                         {{ directionOf(p.direction).title }}
                       </v-chip>
+                      <v-chip v-if="p.operation" size="x-small" variant="tonal" color="primary" label prepend-icon="mdi-api"
+                        title="The gateway operation this process switches on">
+                        {{ p.operation }}
+                      </v-chip>
                     </v-list-item-title>
                     <v-list-item-subtitle class="process-description">{{ p.description || 'No description.' }}</v-list-item-subtitle>
                     <template #append>
@@ -409,6 +504,22 @@ onMounted(load)
           </v-card>
         </v-col>
       </v-row>
+      </v-window-item>
+
+      <!-- The platform's way in, held by integration-service -->
+      <v-window-item value="credentials">
+        <PlatformCredentials :platform-id="platform.id" :platform-name="platform.name" :platform-active="platform.is_active" />
+      </v-window-item>
+
+      <v-window-item value="tenants">
+        <PlatformTenants :platform-id="platform.id" :platform-name="platform.name"
+          :system="platform.v3_target" :system-label="platform.v3_target_label" />
+      </v-window-item>
+
+      <v-window-item value="requests">
+        <PlatformRequests :platform-id="platform.id" :platform-name="platform.name" />
+      </v-window-item>
+      </v-window>
     </template>
 
     <!-- Edit details -->
@@ -508,6 +619,11 @@ onMounted(load)
           <v-btn-toggle v-model="processForm.direction" mandatory color="primary" variant="outlined" density="comfortable" divided class="mb-4">
             <v-btn v-for="d in DIRECTIONS" :key="d.value" :value="d.value" :prepend-icon="d.icon" :title="d.hint">{{ d.title }}</v-btn>
           </v-btn-toggle>
+          <v-select
+            v-model="processForm.operation" :items="operationItems" item-props clearable
+            :loading="loadingOperations" label="Gateway operation (optional)" variant="outlined" density="comfortable"
+            :hint="processForm.operation ? operationDescription(processForm.operation) : `Choose one to let ${platform?.name} send this request through us while the process is on.`"
+            persistent-hint class="mb-2" :error-messages="processErrors.operation || (operationsError ? [operationsError] : undefined)" />
           <v-switch v-model="processForm.is_enabled" label="Switched on" color="success" hide-details density="compact" />
         </v-card-text>
         <v-divider />

@@ -15,11 +15,12 @@ const stacks = ref<V3Stack[]>([])
 const loading = ref(false)
 const testing = ref<string | null>(null)
 
-const SERVICES: { key: V3ServiceKey; title: string; required: boolean; help: string }[] = [
-  { key: 'core', title: 'Core service', required: true, help: 'Organizations, facilities, users. Required.' },
-  { key: 'evaluation', title: 'Evaluation service', required: false, help: 'Procedure catalogue for Seed Facility. Optional.' },
-  { key: 'inventory', title: 'Inventory service', required: false, help: 'Product catalogue for Seed Facility. Optional.' },
-  { key: 'integration', title: 'Integration service', required: false, help: 'Holds the credentials, tenants and request log of the external platforms integrated to this system. Optional.' },
+// tab: the short name in the Connections modal, so all four tabs fit.
+const SERVICES: { key: V3ServiceKey; title: string; tab: string; required: boolean; help: string }[] = [
+  { key: 'core', tab: 'Core', title: 'Core service', required: true, help: 'Organizations, facilities, users. Required.' },
+  { key: 'evaluation', tab: 'Evaluation', title: 'Evaluation service', required: false, help: 'Procedure catalogue for Seed Facility. Optional.' },
+  { key: 'inventory', tab: 'Inventory', title: 'Inventory service', required: false, help: 'Product catalogue for Seed Facility. Optional.' },
+  { key: 'integration', tab: 'Integration', title: 'Integration service', required: false, help: 'Holds the credentials, tenants and request log of the external platforms integrated to this system. Optional.' },
 ]
 
 async function load() {
@@ -251,7 +252,7 @@ onMounted(load)
       </template>
     </v-data-table>
 
-    <v-dialog v-model="dialog" max-width="600">
+    <v-dialog v-model="dialog" max-width="680">
       <v-card rounded="lg">
         <v-card-title class="text-h6 pt-5 px-5">
           {{ editing ? `Connections · ${editing.label}` : 'Add a v3 stack' }}
@@ -269,8 +270,8 @@ onMounted(load)
             <v-text-field v-model="form.label" label="Name" placeholder="e.g. OKR" variant="outlined" density="comfortable" style="min-width:220px" />
           </div>
 
-          <v-tabs v-model="tab" color="primary" density="compact" class="mt-2 mb-4">
-            <v-tab v-for="s in SERVICES" :key="s.key" :value="s.key">{{ s.title }}</v-tab>
+          <v-tabs v-model="tab" color="primary" density="compact" show-arrows class="mt-2 mb-4">
+            <v-tab v-for="s in SERVICES" :key="s.key" :value="s.key">{{ s.tab }}</v-tab>
           </v-tabs>
 
           <template v-for="s in SERVICES" :key="s.key">

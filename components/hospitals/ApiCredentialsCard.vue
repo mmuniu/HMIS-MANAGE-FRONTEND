@@ -13,14 +13,17 @@ const props = defineProps<{ hospitalId: string; hospitalName: string }>()
 const api = useApiCredentialsApi()
 const { $showToast } = useNuxtApp()
 
+// Every sign-in has every scope core-service can issue - hmis-manage gives
+// them all on create and tops up a sign-in missing one - so they are only
+// shown here, never chosen.
 const PERMISSION_LABELS: Record<string, string> = {
   read_products: 'Read products & stores',
   write_product_prices: 'Update prices / create products',
   write_stock: 'Update stock (quantity, batch, expiry)',
+  write_stock_counts: 'Apply stock takes (counted journal)',
 }
 
 const credentials = ref<ApiCredential[]>([])
-const issuable = ref<string[]>([])
 const loading = ref(false)
 const loadError = ref('')
 
@@ -30,7 +33,6 @@ async function load() {
   try {
     const res = await api.list(props.hospitalId)
     credentials.value = res.data
-    issuable.value = res.issuable_permissions
   } catch (err: any) {
     loadError.value = err?.response?.data?.message || 'Failed to load FieldMatch sign-ins.'
   } finally {
@@ -43,13 +45,12 @@ onMounted(load)
 // ── Create ──────────────────────────────────────────────────────────────
 const createDialog = ref(false)
 const creating = ref(false)
-const createForm = reactive({ name: '', login_username: '', permissions: [] as string[] })
+const createForm = reactive({ name: '', login_username: '' })
 const createErrors = ref<Record<string, string[]>>({})
 
 function openCreate() {
   createForm.name = `FieldMatch — ${props.hospitalName}`
   createForm.login_username = ''
-  createForm.permissions = [...issuable.value]
   createErrors.value = {}
   createDialog.value = true
 }
@@ -60,7 +61,6 @@ async function submitCreate() {
   try {
     const issued = await api.create(props.hospitalId, {
       name: createForm.name.trim(),
-      permissions: createForm.permissions,
       ...(createForm.login_username.trim() ? { login_username: createForm.login_username.trim().toLowerCase() } : {}),
     })
     createDialog.value = false
@@ -103,31 +103,6 @@ async function toggleActive(cred: ApiCredential) {
     $showToast?.error?.(err?.response?.data?.message || 'Failed to update the sign-in.')
   } finally {
     busyAppId.value = null
-  }
-}
-
-// ── Edit access ─────────────────────────────────────────────────────────
-const editAccess = ref<ApiCredential | null>(null)
-const editPermissions = ref<string[]>([])
-const savingAccess = ref(false)
-
-function openEditAccess(cred: ApiCredential) {
-  editAccess.value = cred
-  editPermissions.value = [...cred.permissions]
-}
-
-async function saveAccess() {
-  const cred = editAccess.value
-  if (!cred) return
-  savingAccess.value = true
-  try {
-    const updated = await api.setPermissions(props.hospitalId, cred.app_id, editPermissions.value)
-    Object.assign(cred, updated)
-    editAccess.value = null
-  } catch (err: any) {
-    $showToast?.error?.(err?.response?.data?.message || 'Failed to update access.')
-  } finally {
-    savingAccess.value = false
   }
 }
 
@@ -208,9 +183,6 @@ function formatDate(d: string | null) {
               </v-chip>
             </td>
             <td class="text-right">
-              <v-btn size="small" variant="text" prepend-icon="mdi-shield-edit" :disabled="busyAppId === c.app_id" @click="openEditAccess(c)">
-                Access
-              </v-btn>
               <v-btn size="small" variant="text" prepend-icon="mdi-lock-reset" :disabled="busyAppId === c.app_id" @click="confirmReset = c">
                 Reset password
               </v-btn>
@@ -237,40 +209,18 @@ function formatDate(d: string | null) {
           v-model="createForm.login_username" label="Username (optional)" variant="outlined" density="comfortable" class="mb-3"
           hint="Lowercase letters, numbers, dots, dashes, underscores. Leave blank to generate one." persistent-hint
           :error-messages="createErrors.login_username || []" />
-        <p class="text-body-2 font-weight-medium mb-1">Access</p>
-        <v-checkbox
-          v-for="p in issuable" :key="p" v-model="createForm.permissions" :value="p"
-          :label="PERMISSION_LABELS[p] || p" density="compact" hide-details />
-        <p v-if="createErrors.permissions" class="text-caption text-error mt-1 mb-0">{{ createErrors.permissions[0] }}</p>
         <p class="text-caption textSecondary mt-3 mb-0">
-          Scoped to <strong>{{ hospitalName }}</strong> only. The password is shown once after creating.
+          Scoped to <strong>{{ hospitalName }}</strong> only, with full FieldMatch access (prices, stock and stock takes).
+          The password is shown once after creating.
         </p>
       </v-card-text>
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" :disabled="creating" @click="createDialog = false">Cancel</v-btn>
         <v-btn color="primary" variant="flat" :loading="creating"
-          :disabled="!createForm.name.trim() || !createForm.permissions.length" @click="submitCreate">
+          :disabled="!createForm.name.trim()" @click="submitCreate">
           Create
         </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
-
-  <!-- Edit access -->
-  <v-dialog :model-value="!!editAccess" max-width="480" @update:model-value="(v: boolean) => !v && (editAccess = null)">
-    <v-card rounded="lg">
-      <v-card-title class="text-h6">Access for {{ editAccess?.login_username }}</v-card-title>
-      <v-card-text>
-        <v-checkbox
-          v-for="p in issuable" :key="p" v-model="editPermissions" :value="p"
-          :label="PERMISSION_LABELS[p] || p" density="compact" hide-details />
-        <p class="text-caption textSecondary mt-3 mb-0">Takes effect on the next FieldMatch request; nobody is signed out.</p>
-      </v-card-text>
-      <v-card-actions>
-        <v-spacer />
-        <v-btn variant="text" :disabled="savingAccess" @click="editAccess = null">Cancel</v-btn>
-        <v-btn color="primary" variant="flat" :loading="savingAccess" :disabled="!editPermissions.length" @click="saveAccess">Save</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

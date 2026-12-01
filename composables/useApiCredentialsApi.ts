@@ -29,7 +29,8 @@ export function useApiCredentialsApi() {
     return data
   }
 
-  async function create(hospitalId: string, payload: { name: string; permissions: string[]; login_username?: string }): Promise<IssuedApiCredential> {
+  // No scopes are sent: hmis-manage gives a new sign-in every scope core-service can issue.
+  async function create(hospitalId: string, payload: { name: string; login_username?: string }): Promise<IssuedApiCredential> {
     const { data } = await $axios.post(base(hospitalId), payload)
     return data.data
   }
@@ -44,10 +45,5 @@ export function useApiCredentialsApi() {
     return data.data
   }
 
-  async function setPermissions(hospitalId: string, appId: string, permissions: string[]): Promise<ApiCredential> {
-    const { data } = await $axios.patch(`${base(hospitalId)}/${encodeURIComponent(appId)}`, { permissions })
-    return data.data
-  }
-
-  return { list, create, resetPassword, setActive, setPermissions }
+  return { list, create, resetPassword, setActive }
 }

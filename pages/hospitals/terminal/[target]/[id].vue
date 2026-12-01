@@ -83,10 +83,14 @@ const releaseLabel = (key?: string | null) =>
 const canSwitchRelease = (f: TerminalFacility) => auth.isPlatformUser && f.release_mode !== undefined
 
 // Only a facility on the system's default release (regular) can be moved,
-// and only to a release marked selectable on the Systems page.
+// and only to a release marked selectable on the Systems page - except a
+// release's onward moves (moves_to, e.g. Beta → SHA release).
 const defaultRelease = computed(() =>
   store.releases.find((r) => r.default && r.v3_target === t.value?.v3_target)?.key ?? 'regular')
-const releaseLocked = (f: TerminalFacility) => (f.release_mode || 'regular') !== defaultRelease.value
+const onwardMoves = (f: TerminalFacility) =>
+  store.releases.find((r) => r.key === (f.release_mode || 'regular') && r.v3_target === t.value?.v3_target)?.moves_to ?? []
+const onDefault = (f: TerminalFacility) => (f.release_mode || 'regular') === defaultRelease.value
+const releaseLocked = (f: TerminalFacility) => !onDefault(f) && !releaseItemsFor(f).some((r) => r.key !== (f.release_mode || 'regular'))
 const lockedHint = (f: TerminalFacility) =>
   `On the ${releaseLabel(f.release_mode)} release. Only a facility on the default release (${releaseLabel(defaultRelease.value)}) can be moved.`
 
@@ -94,8 +98,11 @@ const lockedHint = (f: TerminalFacility) =>
 // switch can still show it).
 function releaseItemsFor(f: TerminalFacility) {
   const current = f.release_mode || 'regular'
+  const onward = onwardMoves(f)
+  const movable = (key: string, isDefault?: boolean) =>
+    onDefault(f) ? !isDefault : onward.includes(key)
   const items = store.releases
-    .filter((r) => r.v3_target === t.value?.v3_target && (r.key === current || (r.active && r.selectable !== false && !r.default)))
+    .filter((r) => r.v3_target === t.value?.v3_target && (r.key === current || (r.active && r.selectable !== false && movable(r.key, r.default))))
     .map((r) => ({ key: r.key, label: r.active ? r.label : `${r.label} (retired)` }))
   if (!items.some((r) => r.key === current)) items.push({ key: current, label: current })
   return items

@@ -40,11 +40,15 @@ const coreOnlyFacilities = ref<TerminalFacility[]>([])
 const RELEASE_HINT = 'Which build of the HMIS this facility gets. It can be moved from the default release once; that takes effect at the next sign-in.'
 
 // Only a facility on the system's default release (regular) can be moved,
-// and only to a release marked selectable on the Systems page.
+// and only to a release marked selectable on the Systems page - except a
+// release's onward moves (moves_to, e.g. Beta → SHA release).
 const defaultRelease = computed(() =>
   store.releases.find((r) => r.default && r.v3_target === h.value?.v3_target)?.key ?? 'regular')
 type OnRelease = { release_mode?: string | null }
-const releaseLocked = (f: OnRelease) => (f.release_mode || 'regular') !== defaultRelease.value
+const onwardMoves = (f: OnRelease) =>
+  store.releases.find((r) => r.key === (f.release_mode || 'regular') && r.v3_target === h.value?.v3_target)?.moves_to ?? []
+const onDefault = (f: OnRelease) => (f.release_mode || 'regular') === defaultRelease.value
+const releaseLocked = (f: OnRelease) => !onDefault(f) && !releaseItemsFor(f).some((r) => r.key !== (f.release_mode || 'regular'))
 const lockedHint = (f: OnRelease) =>
   `On the ${releaseLabel(f.release_mode || undefined)} release. Only a facility on the default release (${releaseLabel(defaultRelease.value)}) can be moved.`
 
@@ -52,8 +56,11 @@ const lockedHint = (f: OnRelease) =>
 // switch can still show it).
 function releaseItemsFor(f: OnRelease) {
   const current = f.release_mode || 'regular'
+  const onward = onwardMoves(f)
+  const movable = (key: string, isDefault?: boolean) =>
+    onDefault(f) ? !isDefault : onward.includes(key)
   const items = store.releases
-    .filter((r) => r.v3_target === h.value?.v3_target && (r.key === current || (r.active && r.selectable !== false && !r.default)))
+    .filter((r) => r.v3_target === h.value?.v3_target && (r.key === current || (r.active && r.selectable !== false && movable(r.key, r.default))))
     .map((r) => ({ key: r.key, label: r.active ? r.label : `${r.label} (retired)` }))
   if (!items.some((r) => r.key === current)) items.push({ key: current, label: current })
   return items

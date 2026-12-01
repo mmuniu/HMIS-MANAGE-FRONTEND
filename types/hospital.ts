@@ -193,6 +193,8 @@ export interface SystemRelease {
   selectable?: boolean
   // The system's default release (regular): only facilities on it can be moved.
   default?: boolean
+  // The exception: a facility on this release can still be moved to these.
+  moves_to?: string[]
 }
 
 // A terminal hospital's facility, as core-service has it. code is its code

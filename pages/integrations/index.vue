@@ -11,7 +11,7 @@ const tenant = useTenantStore()
 const api = useIntegrationsApi()
 const route = useRoute()
 const router = useRouter()
-const { $showToast } = useNuxtApp()
+const { $showToast, $showError } = useNuxtApp()
 
 const loading = ref(false)
 
@@ -73,7 +73,7 @@ async function saveCatalog() {
     dialog.value = false
     await loadCatalog()
   } catch (e: any) {
-    $showToast(e?.response?.data?.message || 'Failed to save.')
+    $showError(e?.response?.data?.message || 'Failed to save.')
   } finally {
     saving.value = false
   }
@@ -87,7 +87,7 @@ async function removeCatalog(id: string) {
     $showToast('Deleted.')
     await loadCatalog()
   } catch (e: any) {
-    $showToast(e?.response?.data?.message || 'Failed to delete.')
+    $showError(e?.response?.data?.message || 'Failed to delete.')
   } finally {
     deleting.value = null
   }
@@ -96,7 +96,7 @@ async function removeCatalog(id: string) {
 async function loadCatalog() {
   loading.value = true
   try { catalog.value = await api.list() }
-  catch (e: any) { $showToast(e?.response?.data?.message || 'Failed to load integrations.') }
+  catch (e: any) { $showError(e?.response?.data?.message || 'Failed to load integrations.') }
   finally { loading.value = false }
 }
 
@@ -128,17 +128,20 @@ async function saveMaster() {
   try {
     const res = await api.configure(masterTarget.value.id, masterForm.value)
     const sync = res.integration_service
-    $showToast(
-      sync && sync.failed.length
-        ? `Connection saved. Updated in the integration service for ${sync.synced} of ${sync.attempted} linked hospitals.`
-        : sync && sync.attempted
+    if (sync && sync.failed.length) {
+      // Saved here, but some hospitals did not get it: that is a failure to read, not a green tick.
+      $showError(`Connection saved, but only updated in the integration service for ${sync.synced} of ${sync.attempted} linked hospitals.`)
+    } else {
+      $showToast(
+        sync && sync.attempted
           ? `Connection saved and updated for ${sync.attempted} linked hospital(s).`
           : 'Connection saved.',
-    )
+      )
+    }
     masterDialog.value = false
     await loadCatalog()
   } catch (e: any) {
-    $showToast(e?.response?.data?.message || 'Failed to save the connection.')
+    $showError(e?.response?.data?.message || 'Failed to save the connection.')
   } finally {
     savingMaster.value = false
   }
@@ -159,6 +162,7 @@ const valuesTargetId = ref<string | null>(null)
 const fieldValues = ref<Record<string, string>>({})
 const variables = ref<{ key: string; value: string }[]>([])
 const savingValues = ref(false)
+const testing = ref(false)
 
 // The integration the dialog is editing — an added one, or one being added.
 const valuesTarget = computed<TenantIntegration | AvailableIntegration | null>(() =>
@@ -213,17 +217,34 @@ async function saveValues() {
     // integration-service didn't go through, and why.
     const sync = res?.integration_service
     const verb = valuesIsNew.value ? 'added' : 'saved'
-    $showToast(
-      sync && !sync.synced
-        ? `${target.name} ${verb}, but not copied to the integration service: ${sync.error}`
-        : `${target.name} ${verb}.`,
-    )
+    if (sync && !sync.synced) {
+      // Saved here only: finance cannot use it until it reaches the integration service.
+      $showError(`${target.name} ${verb}, but not copied to the integration service: ${sync.error}`)
+    } else {
+      $showToast(`${target.name} ${verb}.`)
+    }
     valuesDialog.value = false
     await loadTenant()
   } catch (e: any) {
-    $showToast(e?.response?.data?.message || 'Failed to save.')
+    $showError(e?.response?.data?.message || 'Failed to save.')
   } finally {
     savingValues.value = false
+  }
+}
+
+// Checks the connection as it is SAVED (not what is typed in the dialog), so
+// save first. Green when the provider accepts it; red, and kept on screen, when not.
+async function testConnection() {
+  if (!orgId.value || !valuesTargetId.value || valuesIsNew.value) return
+  testing.value = true
+  try {
+    const result = await api.tenantTest(orgId.value, valuesTargetId.value)
+    if (result.success) $showToast(result.message || 'Connection works.')
+    else $showError(result.message || 'The connection did not work.')
+  } catch (e: any) {
+    $showError(e?.response?.data?.message || 'Could not run the test.')
+  } finally {
+    testing.value = false
   }
 }
 
@@ -235,7 +256,7 @@ async function disconnect(i: TenantIntegration) {
     $showToast(`${i.name} removed.`)
     await loadTenant()
   } catch (e: any) {
-    $showToast(e?.response?.data?.message || 'Failed to remove.')
+    $showError(e?.response?.data?.message || 'Failed to remove.')
   } finally {
     disconnecting.value = null
   }
@@ -249,7 +270,7 @@ async function loadTenant() {
     tenantItems.value = res.data
     available.value = res.available
   } catch (e: any) {
-    $showToast(e?.response?.data?.message || 'Failed to load integrations.')
+    $showError(e?.response?.data?.message || 'Failed to load integrations.')
     if (isCrossTenant.value) router.push('/integrations')
   } finally {
     loading.value = false
@@ -586,6 +607,16 @@ watch(() => route.query.hospitalId, load)
           </v-card-text>
           <v-divider />
           <v-card-actions class="pa-4 ga-2">
+            <v-btn
+              v-if="!valuesIsNew && valuesTarget"
+              variant="tonal"
+              prepend-icon="mdi-lan-connect"
+              :loading="testing"
+              :disabled="savingValues"
+              @click="testConnection"
+            >
+              Test connection
+            </v-btn>
             <v-spacer />
             <v-btn variant="text" @click="valuesDialog = false">Cancel</v-btn>
             <v-btn color="primary" variant="flat" :loading="savingValues" :disabled="!valuesTarget" @click="saveValues">

@@ -88,5 +88,14 @@ export function useIntegrationsApi() {
     await $axios.delete(`/v1/platform/hospitals/${orgId}/integrations/${integrationId}`)
   }
 
-  return { list, create, update, configure, destroy, tenantList, tenantConnect, tenantDisconnect }
+  // Check the hospital's SAVED connection: integration-service signs in to the
+  // provider with it (a token, or one read-only call) and writes nothing.
+  // A refused connection comes back as { success: false, message }; only a
+  // check that could not run at all (service down, not set up) is thrown.
+  async function tenantTest(orgId: string, integrationId: string): Promise<{ success: boolean; message: string }> {
+    const { data } = await $axios.post(`/v1/platform/hospitals/${orgId}/integrations/${integrationId}/test`, {}, { timeout: 120000 })
+    return { success: !!data.success, message: data.message || '' }
+  }
+
+  return { list, create, update, configure, destroy, tenantList, tenantConnect, tenantDisconnect, tenantTest }
 }

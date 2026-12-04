@@ -21,7 +21,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const hospitalsApi = useHospitalsApi()
 const api = useTenantIntegrationsApi()
-const { $showToast } = useNuxtApp()
+const { $showToast, $showError } = useNuxtApp()
 
 const ENVIRONMENTS = [
   { value: 'production', title: 'Production' },
@@ -59,7 +59,7 @@ async function resolveOwnTenant() {
       ? { coreOrgId: own.core_org_id ? String(own.core_org_id) : null, name: own.display_name || own.name }
       : null
   } catch (e: any) {
-    $showToast(e?.response?.data?.message || 'Failed to load your hospital.')
+    $showError(e?.response?.data?.message || 'Failed to load your hospital.')
   } finally {
     resolvingTenant.value = false
   }
@@ -211,7 +211,7 @@ async function saveEnv(i: TenantIntegrationV3, f: EnvForm) {
     if (i.status === 'draft') i.status = 'active'
     $showToast(`${i.name} — ${f.name} saved to the integration service.`)
   } catch (e: any) {
-    $showToast(e?.response?.data?.message || 'Failed to save.')
+    $showError(e?.response?.data?.message || 'Failed to save.')
   } finally {
     saving.value = null
   }
@@ -226,7 +226,7 @@ async function removeEnv(i: TenantIntegrationV3, f: EnvForm) {
       await api.removeEnvironment(coreOrgId.value, f.code, f.env, hospitalId.value)
       $showToast(`${f.name} removed.`)
     } catch (e: any) {
-      $showToast(e?.response?.data?.message || 'Failed to remove.')
+      $showError(e?.response?.data?.message || 'Failed to remove.')
       return
     } finally {
       removing.value = null

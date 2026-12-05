@@ -220,6 +220,11 @@ async function saveValues() {
     if (sync && !sync.synced) {
       // Saved here only: finance cannot use it until it reaches the integration service.
       $showError(`${target.name} ${verb}, but not copied to the integration service: ${sync.error}`)
+    } else if (res?.dynamics_sending && !res.dynamics_sending.synced) {
+      // Connected, but finance's own switch could not be turned on: nothing will be sent until it is.
+      $showError(`${target.name} ${verb}, but sending to Business Central is not switched on yet (${res.dynamics_sending.error}). Tick "Send to Microsoft Dynamics 365 Business Central" in the hospital's finance settings, or save again.`)
+    } else if (res?.dynamics_sending?.synced) {
+      $showToast(`${target.name} ${verb}, and sending to Business Central is switched on for this hospital.`)
     } else {
       $showToast(`${target.name} ${verb}.`)
     }

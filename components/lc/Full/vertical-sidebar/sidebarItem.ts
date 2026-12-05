@@ -92,6 +92,14 @@ const sidebarItem: menu[] = [
                 roles: ['developer', 'system_admin'],
             },
             {
+                title: 'FieldMatch Admins',
+                icon: 'user-plus-rounded-line-duotone',
+                to: '/fieldmatch-admins',
+                // Creates admin accounts on the FieldMatch servers, which
+                // confirm each request with hmis-manage. System admin only.
+                roles: ['system_admin'],
+            },
+            {
                 title: 'Systems',
                 icon: 'layers-minimalistic-line-duotone',
                 to: '/systems',

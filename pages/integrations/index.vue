@@ -115,6 +115,10 @@ function openMaster(i: Integration) {
     // Secrets are never sent to the browser — left blank keeps the stored one.
     masterForm.value[f.key] = f.type === 'secret' ? '' : (i.config?.[f.key] ?? '')
   }
+  if (isDynamics(i.id)) {
+    masterAuthMode.value = i.config?.auth_mode === 'ntlm' || (!!i.config?.username && !i.config?.client_id) ? 'ntlm' : 'oauth2'
+    masterApiMode.value = i.config?.client_environment === 'KSH' ? 'apollo' : 'artemis'
+  }
   masterDialog.value = true
 }
 
@@ -122,11 +126,51 @@ function secretIsSet(f: RequiredField) {
   return f.type === 'secret' && !!masterTarget.value?.secrets_set?.includes(f.key)
 }
 
+// Dynamics 365 only: its fields split into two credential sets (oauth2 vs
+// ntlm — fill in exactly one) plus one of client_environment/environment_type
+// (apollo API vs artemis API). Showing all of them at once, as plain
+// required_fields, invites values being filled into the wrong set.
+const DYNAMICS_OAUTH2_FIELDS = ['tenant_id', 'client_id', 'client_secret']
+const DYNAMICS_NTLM_FIELDS = ['username', 'password']
+const DYNAMICS_APOLLO_FIELDS = ['client_environment']
+const DYNAMICS_ARTEMIS_FIELDS = ['environment_type']
+
+function isDynamics(id: string | undefined | null) {
+  return id === 'dynamics365'
+}
+
+// Auth mode / API mode pickers shown instead of the raw auth_mode /
+// client_environment text fields, for Dynamics only. Keyed per dialog since
+// the master dialog and the hospital values dialog hold separate form state.
+const masterAuthMode = ref<'oauth2' | 'ntlm'>('oauth2')
+const masterApiMode = ref<'artemis' | 'apollo'>('artemis')
+const valuesAuthMode = ref<'oauth2' | 'ntlm'>('oauth2')
+const valuesApiMode = ref<'artemis' | 'apollo'>('artemis')
+
+function dynamicsFieldVisible(key: string, authMode: 'oauth2' | 'ntlm', apiMode: 'artemis' | 'apollo') {
+  if (DYNAMICS_OAUTH2_FIELDS.includes(key)) return authMode === 'oauth2'
+  if (DYNAMICS_NTLM_FIELDS.includes(key)) return authMode === 'ntlm'
+  if (DYNAMICS_APOLLO_FIELDS.includes(key)) return apiMode === 'apollo'
+  if (DYNAMICS_ARTEMIS_FIELDS.includes(key)) return apiMode === 'artemis'
+  // auth_mode itself is replaced by the toggle below, never shown as a field.
+  if (key === 'auth_mode') return false
+  return true
+}
+
 async function saveMaster() {
   if (!masterTarget.value) return
   savingMaster.value = true
   try {
-    const res = await api.configure(masterTarget.value.id, masterForm.value)
+    const payload = { ...masterForm.value }
+    if (isDynamics(masterTarget.value.id)) {
+      payload.auth_mode = masterAuthMode.value
+      // Clear the set not in use so a stale value from a previous mode can't
+      // leak through and confuse fromIntegration()'s own auth_mode guessing.
+      for (const key of masterAuthMode.value === 'oauth2' ? DYNAMICS_NTLM_FIELDS : DYNAMICS_OAUTH2_FIELDS) payload[key] = ''
+      for (const key of masterApiMode.value === 'apollo' ? DYNAMICS_ARTEMIS_FIELDS : DYNAMICS_APOLLO_FIELDS) payload[key] = ''
+      if (masterApiMode.value === 'apollo') payload.client_environment = 'KSH'
+    }
+    const res = await api.configure(masterTarget.value.id, payload)
     const sync = res.integration_service
     if (sync && sync.failed.length) {
       // Saved here, but some hospitals did not get it: that is a failure to read, not a green tick.
@@ -186,6 +230,11 @@ function openValues(i: TenantIntegration) {
     i.fields.filter(f => f.source !== 'master').map(f => [f.key, f.value ?? '']),
   )
   variables.value = Object.entries(i.variables).map(([key, value]) => ({ key, value: String(value) }))
+  if (isDynamics(i.id)) {
+    const byKey = Object.fromEntries(i.fields.map(f => [f.key, f.value]))
+    valuesAuthMode.value = byKey.auth_mode === 'ntlm' || (!!byKey.username && !byKey.client_id) ? 'ntlm' : 'oauth2'
+    valuesApiMode.value = byKey.client_environment === 'KSH' ? 'apollo' : 'artemis'
+  }
   valuesDialog.value = true
 }
 
@@ -195,6 +244,10 @@ function pickToAdd(id: string | null) {
   const picked = available.value.find(i => i.id === id)
   fieldValues.value = Object.fromEntries((picked?.fields ?? []).filter(f => f.source !== 'master').map(f => [f.key, '']))
   variables.value = []
+  if (isDynamics(id)) {
+    valuesAuthMode.value = 'oauth2'
+    valuesApiMode.value = 'artemis'
+  }
 }
 
 function addVariable() { variables.value.push({ key: '', value: '' }) }
@@ -208,6 +261,12 @@ async function saveValues() {
   for (const v of variables.value) {
     const key = v.key.trim()
     if (key) config[key] = v.value
+  }
+  if (isDynamics(target.id)) {
+    config.auth_mode = valuesAuthMode.value
+    for (const key of valuesAuthMode.value === 'oauth2' ? DYNAMICS_NTLM_FIELDS : DYNAMICS_OAUTH2_FIELDS) config[key] = ''
+    for (const key of valuesApiMode.value === 'apollo' ? DYNAMICS_ARTEMIS_FIELDS : DYNAMICS_APOLLO_FIELDS) config[key] = ''
+    if (valuesApiMode.value === 'apollo') config.client_environment = 'KSH'
   }
 
   savingValues.value = true
@@ -449,16 +508,28 @@ watch(() => route.query.hospitalId, load)
                 Saving changes updates it for all {{ masterTarget.linked_hospitals }} linked hospital(s).
               </template>
             </p>
-            <v-text-field
-              v-for="f in masterTarget?.required_fields" :key="f.key"
-              v-model="masterForm[f.key]"
-              :label="f.label"
-              :type="f.type === 'secret' ? 'password' : 'text'"
-              :prepend-inner-icon="f.type === 'secret' ? 'mdi-eye-off' : f.type === 'url' ? 'mdi-link' : 'mdi-key'"
-              :placeholder="secretIsSet(f) ? '•••••••• saved — leave blank to keep' : undefined"
-              :persistent-placeholder="secretIsSet(f)"
-              variant="outlined" density="comfortable" hide-details class="mb-3"
-            />
+            <template v-if="isDynamics(masterTarget?.id)">
+              <v-btn-toggle v-model="masterAuthMode" color="primary" variant="outlined" density="comfortable" mandatory divided class="mb-2 d-flex">
+                <v-btn value="oauth2" class="flex-grow-1">Business Central online (Azure)</v-btn>
+                <v-btn value="ntlm" class="flex-grow-1">On-premises server</v-btn>
+              </v-btn-toggle>
+              <v-btn-toggle v-model="masterApiMode" color="primary" variant="outlined" density="comfortable" mandatory divided class="mb-4 d-flex">
+                <v-btn value="artemis" class="flex-grow-1">Standard (artemis API)</v-btn>
+                <v-btn value="apollo" class="flex-grow-1">KSH (apollo API)</v-btn>
+              </v-btn-toggle>
+            </template>
+            <template v-for="f in masterTarget?.required_fields" :key="f.key">
+              <v-text-field
+                v-if="!isDynamics(masterTarget?.id) || dynamicsFieldVisible(f.key, masterAuthMode, masterApiMode)"
+                v-model="masterForm[f.key]"
+                :label="f.label"
+                :type="f.type === 'secret' ? 'password' : 'text'"
+                :prepend-inner-icon="f.type === 'secret' ? 'mdi-eye-off' : f.type === 'url' ? 'mdi-link' : 'mdi-key'"
+                :placeholder="secretIsSet(f) ? '•••••••• saved — leave blank to keep' : undefined"
+                :persistent-placeholder="secretIsSet(f)"
+                variant="outlined" density="comfortable" hide-details class="mb-3"
+              />
+            </template>
             <p v-if="!masterTarget?.required_fields.length" class="text-caption textSecondary">
               This integration has no fields defined yet — add them with "Edit" first.
             </p>
@@ -570,9 +641,21 @@ watch(() => route.query.hospitalId, load)
             <template v-if="valuesTarget">
               <p v-if="valuesTarget.description" class="text-body-2 textSecondary mb-4">{{ valuesTarget.description }}</p>
 
+              <template v-if="isDynamics(valuesTarget.id)">
+                <v-btn-toggle v-model="valuesAuthMode" color="primary" variant="outlined" density="comfortable" mandatory divided class="mb-2 d-flex">
+                  <v-btn value="oauth2" class="flex-grow-1">Business Central online (Azure)</v-btn>
+                  <v-btn value="ntlm" class="flex-grow-1">On-premises server</v-btn>
+                </v-btn-toggle>
+                <v-btn-toggle v-model="valuesApiMode" color="primary" variant="outlined" density="comfortable" mandatory divided class="mb-4 d-flex">
+                  <v-btn value="artemis" class="flex-grow-1">Standard (artemis API)</v-btn>
+                  <v-btn value="apollo" class="flex-grow-1">KSH (apollo API)</v-btn>
+                </v-btn-toggle>
+              </template>
+
               <template v-for="f in valuesTarget.fields" :key="f.key">
                 <v-text-field
                   v-if="f.source === 'master'"
+                  v-show="!isDynamics(valuesTarget.id) || dynamicsFieldVisible(f.key, valuesAuthMode, valuesApiMode)"
                   :model-value="'Set by the master connection'"
                   :label="f.label"
                   prepend-inner-icon="mdi-lock"
@@ -580,6 +663,7 @@ watch(() => route.query.hospitalId, load)
                 />
                 <v-text-field
                   v-else
+                  v-show="!isDynamics(valuesTarget.id) || dynamicsFieldVisible(f.key, valuesAuthMode, valuesApiMode)"
                   v-model="fieldValues[f.key]"
                   :label="f.label"
                   :type="f.type === 'secret' ? 'password' : 'text'"

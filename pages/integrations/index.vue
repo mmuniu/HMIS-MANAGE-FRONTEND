@@ -163,12 +163,22 @@ async function saveMaster() {
   try {
     const payload = { ...masterForm.value }
     if (isDynamics(masterTarget.value.id)) {
-      payload.auth_mode = masterAuthMode.value
-      // Clear the set not in use so a stale value from a previous mode can't
-      // leak through and confuse fromIntegration()'s own auth_mode guessing.
-      for (const key of masterAuthMode.value === 'oauth2' ? DYNAMICS_NTLM_FIELDS : DYNAMICS_OAUTH2_FIELDS) payload[key] = ''
+      const hasOwnCreds = masterAuthMode.value === 'oauth2'
+        ? DYNAMICS_OAUTH2_FIELDS.some(k => !!payload[k]?.trim())
+        : DYNAMICS_NTLM_FIELDS.some(k => !!payload[k]?.trim())
+      // Only pin auth_mode at the master level when the master itself holds
+      // real credentials for it. A master left blank on purpose ("Leave a
+      // field blank for each hospital to fill in its own") must not force
+      // every hospital onto one mode — hospitalValues()/effectiveConfig()
+      // let the master win on any key it sets, auth_mode included.
+      if (hasOwnCreds) {
+        payload.auth_mode = masterAuthMode.value
+        for (const key of masterAuthMode.value === 'oauth2' ? DYNAMICS_NTLM_FIELDS : DYNAMICS_OAUTH2_FIELDS) payload[key] = ''
+      } else {
+        payload.auth_mode = ''
+      }
       for (const key of masterApiMode.value === 'apollo' ? DYNAMICS_ARTEMIS_FIELDS : DYNAMICS_APOLLO_FIELDS) payload[key] = ''
-      if (masterApiMode.value === 'apollo') payload.client_environment = 'KSH'
+      payload.client_environment = masterApiMode.value === 'apollo' ? 'KSH' : ''
     }
     const res = await api.configure(masterTarget.value.id, payload)
     const sync = res.integration_service
@@ -231,7 +241,12 @@ function openValues(i: TenantIntegration) {
   )
   variables.value = Object.entries(i.variables).map(([key, value]) => ({ key, value: String(value) }))
   if (isDynamics(i.id)) {
-    const byKey = Object.fromEntries(i.fields.map(f => [f.key, f.value]))
+    // The master never sends its own values down (source: 'master', value:
+    // null, same as a secret) — only guess the mode from fields THIS hospital
+    // actually owns. A field the master owns renders as locked/disabled
+    // below regardless of this guess, so it only has to be right for the
+    // fields the hospital can actually edit.
+    const byKey = Object.fromEntries(i.fields.filter(f => f.source === 'hospital').map(f => [f.key, f.value]))
     valuesAuthMode.value = byKey.auth_mode === 'ntlm' || (!!byKey.username && !byKey.client_id) ? 'ntlm' : 'oauth2'
     valuesApiMode.value = byKey.client_environment === 'KSH' ? 'apollo' : 'artemis'
   }

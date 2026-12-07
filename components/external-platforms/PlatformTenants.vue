@@ -85,7 +85,7 @@ const waitingRequests = computed(() => tenants.value.filter(t => isRequest(t) &&
 const shortDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString() : '')
 
 // ── Hospital search (only hospitals provisioned in core-service can be mapped)
-interface HospitalOption { id: string; title: string; disabled: boolean }
+interface HospitalOption { id: string; title: string; disabled: boolean; tenantId: string | null }
 const hospitalSearch = ref('')
 const hospitalOptions = ref<HospitalOption[]>([])
 const searchingHospitals = ref(false)
@@ -94,8 +94,8 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined
 function toOption(h: Hospital): HospitalOption {
   const name = h.display_name || h.name
   return h.core_org_id
-    ? { id: h.id, title: name, disabled: false }
-    : { id: h.id, title: `${name} (not provisioned in core yet)`, disabled: true }
+    ? { id: h.id, title: name, disabled: false, tenantId: h.tenant_id ?? null }
+    : { id: h.id, title: `${name} (not provisioned in core yet)`, disabled: true, tenantId: h.tenant_id ?? null }
 }
 
 async function searchHospitals(search: string) {
@@ -161,7 +161,7 @@ function openTenant(t: PlatformTenant | null = null) {
     : { tenant_id: '', name: '', hospital_id: null, facility_id: null, status: 'active' }
   facilitiesFor.value = form.value.hospital_id
   loadFacilities(form.value.hospital_id)
-  hospitalOptions.value = t?.hospital ? [{ id: t.hospital.id, title: t.hospital.name, disabled: false }] : []
+  hospitalOptions.value = t?.hospital ? [{ id: t.hospital.id, title: t.hospital.name, disabled: false, tenantId: null }] : []
   errors.value = {}
   dialog.value = true
   // A request with no hospital yet: look for one under the name it was asked for.
@@ -170,6 +170,9 @@ function openTenant(t: PlatformTenant | null = null) {
 
 // Approving a request: the hospital is set up first (provisioned in core), then chosen here.
 const editingRequest = computed(() => (editing.value?.registration ? editing.value : null))
+
+// The chosen hospital's own Tenant ID (as on its hospital page), offered as the id to use.
+const chosenHospital = computed(() => hospitalOptions.value.find(o => o.id === form.value.hospital_id) ?? null)
 
 const tenantIdValid = computed(() => /^[A-Za-z0-9._:-]{1,100}$/.test(form.value.tenant_id.trim()))
 const needsHospital = computed(() => form.value.status === 'active' && !form.value.hospital_id)
@@ -339,6 +342,16 @@ defineExpose({ load })
             label="Hospital here" placeholder="Search hospitals" variant="outlined" density="comfortable"
             hint="Only hospitals provisioned in core-service can be chosen." persistent-hint class="mb-3"
             :error-messages="errors.hospital_id || errors.organization_id" />
+          <v-alert v-if="!editing && chosenHospital?.tenantId" type="info" variant="tonal" density="compact" class="mb-3">
+            <div class="d-flex align-center flex-wrap ga-2">
+              <span>This hospital's Tenant ID:</span>
+              <code>{{ chosenHospital.tenantId }}</code>
+              <v-btn size="x-small" variant="tonal" color="primary" :disabled="form.tenant_id === chosenHospital.tenantId"
+                @click="form.tenant_id = chosenHospital.tenantId!">
+                Use as {{ platformName }}'s id
+              </v-btn>
+            </div>
+          </v-alert>
           <v-select
             v-if="form.hospital_id"
             v-model="form.facility_id" :items="facilityOptions" item-value="id" item-title="title" item-props clearable

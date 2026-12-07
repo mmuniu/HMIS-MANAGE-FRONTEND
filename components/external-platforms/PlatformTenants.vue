@@ -147,7 +147,17 @@ async function loadFacilities(hospitalId: string | null) {
 }
 // Facilities belong to a hospital: choosing another one clears the facility.
 const facilitiesFor = ref<string | null>(null)
+// Adding a tenant: choosing a hospital fills in its own Tenant ID as the id to use
+// (replaced on re-pick, never over something the user typed).
+let autoTenantId = ''
 watch(() => form.value.hospital_id, (id) => {
+  if (!editing.value) {
+    const tid = hospitalOptions.value.find(o => o.id === id)?.tenantId ?? ''
+    if (tid && (!form.value.tenant_id.trim() || form.value.tenant_id === autoTenantId)) {
+      form.value.tenant_id = tid
+      autoTenantId = tid
+    }
+  }
   if (id === facilitiesFor.value) return
   facilitiesFor.value = id
   form.value.facility_id = null
@@ -155,6 +165,7 @@ watch(() => form.value.hospital_id, (id) => {
 })
 
 function openTenant(t: PlatformTenant | null = null) {
+  autoTenantId = ''
   editing.value = t
   form.value = t
     ? { tenant_id: t.tenant_id, name: t.name ?? '', hospital_id: t.hospital?.id ?? null, facility_id: t.facility?.id ?? null, status: t.status }

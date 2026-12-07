@@ -40,6 +40,41 @@ async function load() {
   } finally {
     loading.value = false
   }
+  loadUnmapped()
+}
+
+// Tenant ids the platform has actually sent in X-Tenant-Id over the last week
+// that aren't mapped here yet — so the real id is picked from what arrived
+// instead of guessed. Best effort: the tenant list works without it.
+interface UnmappedTenant { tenant_id: string; count: number; lastAt: string | null; failed: number }
+const unmapped = ref<UnmappedTenant[]>([])
+
+async function loadUnmapped() {
+  try {
+    const from = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10)
+    const known = new Set(tenants.value.map(t => t.tenant_id))
+    const found = new Map<string, UnmappedTenant>()
+    // Newest first; a few pages is plenty to see what has been arriving lately.
+    for (let page = 1; page <= 4; page++) {
+      const res = await api.requests(props.platformId, { from, page, per_page: 200 })
+      for (const r of res.data) {
+        if (!r.tenant_id || known.has(r.tenant_id)) continue
+        const entry = found.get(r.tenant_id) ?? { tenant_id: r.tenant_id, count: 0, lastAt: r.at, failed: 0 }
+        entry.count++
+        if (r.status >= 400) entry.failed++
+        found.set(r.tenant_id, entry)
+      }
+      if (page >= res.meta.last_page) break
+    }
+    unmapped.value = [...found.values()].sort((a, b) => b.count - a.count)
+  } catch {
+    unmapped.value = []
+  }
+}
+
+function addFromUnmapped(u: UnmappedTenant) {
+  openTenant(null)
+  form.value.tenant_id = u.tenant_id
 }
 
 const activeCount = computed(() => tenants.value.filter(t => t.ready).length)
@@ -201,6 +236,20 @@ defineExpose({ load })
         icon="mdi-inbox-arrow-down">
         {{ platformName }} asked for {{ waitingRequests.length }} tenant{{ waitingRequests.length === 1 ? '' : 's' }} waiting for approval.
         Review each one: set up its hospital on {{ systemLabel }}, then choose it here and make the tenant active.
+      </v-alert>
+
+      <v-alert v-if="!loading && unmapped.length" type="info" variant="tonal" density="compact" class="mb-4" icon="mdi-radar">
+        <p class="mb-2">
+          {{ platformName }} has sent requests in the last 7 days for tenant ids that aren't mapped to a hospital yet.
+          This is the id it actually sends in X-Tenant-Id — pick it instead of guessing.
+        </p>
+        <div v-for="u in unmapped" :key="u.tenant_id" class="d-flex align-center flex-wrap ga-2 mb-1">
+          <code>{{ u.tenant_id }}</code>
+          <span class="text-caption">
+            {{ u.count }} request{{ u.count === 1 ? '' : 's' }}<template v-if="u.failed">, {{ u.failed }} refused</template>
+          </span>
+          <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addFromUnmapped(u)">Add</v-btn>
+        </div>
       </v-alert>
 
       <v-progress-linear v-if="loading" indeterminate color="primary" class="mb-3" />

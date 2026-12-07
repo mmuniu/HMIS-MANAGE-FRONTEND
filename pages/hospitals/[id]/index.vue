@@ -11,6 +11,7 @@ import type { Deployment } from '@/types/deployment'
 import ApiCredentialsCard from '@/components/hospitals/ApiCredentialsCard.vue'
 import AddFacilityDialog from '@/components/hospitals/AddFacilityDialog.vue'
 import MoveStackDialog from '@/components/hospitals/MoveStackDialog.vue'
+import { useExternalPlatformsApi } from '@/composables/useExternalPlatformsApi'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,6 +22,25 @@ const { $showToast } = useNuxtApp()
 
 const id = computed(() => String(route.params.id))
 const h = computed(() => store.current)
+
+// The ids external platforms (Lugwa, Wonder...) use for this hospital: their
+// tenant mappings that point here. Platform admins only; a failure just hides it.
+const platformApi = useExternalPlatformsApi()
+const platformIds = ref<{ platform: string; tenantId: string }[]>([])
+async function loadPlatformIds(hospitalId: string) {
+  platformIds.value = []
+  if (!auth.isPlatformUser) return
+  try {
+    const platforms = await platformApi.list()
+    const found: { platform: string; tenantId: string }[] = []
+    await Promise.all(platforms.map(async (p) => {
+      const tenants = await platformApi.tenants(p.id)
+      for (const t of tenants) if (t.hospital?.id === hospitalId) found.push({ platform: p.name, tenantId: t.tenant_id })
+    }))
+    if (id.value === hospitalId) platformIds.value = found
+  } catch { /* optional panel */ }
+}
+watch(id, (v) => loadPlatformIds(v), { immediate: true })
 // A facility's release as named on its hospital's system (Systems page).
 const releaseLabel = (key?: string) =>
   store.releases.find((r) => r.key === (key || 'regular') && r.v3_target === h.value?.v3_target)?.label ?? (key || 'regular')
@@ -503,6 +523,13 @@ watch(
                 <v-list-item title="Organization ID" :subtitle="h.id" />
                 <v-list-item title="Subdomain" :subtitle="h.subdomain || '—'" />
                 <v-list-item title="Custom domain" :subtitle="h.custom_domain || '—'" />
+                <v-list-item
+                  v-for="p in platformIds" :key="p.platform + p.tenantId"
+                  :title="`${p.platform} tenant ID`" :subtitle="p.tenantId">
+                  <template #append>
+                    <v-btn icon="mdi-content-copy" size="x-small" variant="text" @click="copyId(p.tenantId)" />
+                  </template>
+                </v-list-item>
               </v-list>
             </v-card-text>
           </v-card>

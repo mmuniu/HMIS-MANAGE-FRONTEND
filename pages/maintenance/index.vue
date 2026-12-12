@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useNuxtApp } from '#app'
 import {
   useMaintenanceApi,
-  type MaintenanceMode,
   type MaintenancePhase,
   type MaintenanceWindow,
 } from '@/composables/useMaintenanceApi'
@@ -105,9 +104,7 @@ const status = computed(() => {
   if (phase.value === 'completed') {
     return { label: 'Finished — showing the completion notice', color: 'success', icon: 'mdi-check-decagram-outline' }
   }
-  return w.mode === 'full'
-    ? { label: 'IN PROGRESS — system locked', color: 'error', icon: 'mdi-lock-outline' }
-    : { label: 'IN PROGRESS — partial (banner only)', color: 'warning', icon: 'mdi-alert-outline' }
+  return { label: 'IN PROGRESS — system locked', color: 'error', icon: 'mdi-lock-outline' }
 })
 
 /** Time to the next thing that changes for users, counted on the server clock. */
@@ -169,13 +166,11 @@ const MAX_MINUTES = 7 * 24 * 60
 const MAX_NOTICE_MINUTES = 1440
 
 /**
- * What users read when no message is typed: the HMIS's own text for each mode
- * (MaintenanceLockout.vue and MaintenanceStatusBar.vue). Shown as the placeholder.
+ * What users read when no message is typed: the HMIS's own text
+ * (MaintenanceLockout.vue). Shown as the placeholder.
  */
-const STATIC_MESSAGE = {
-  full: 'The system is undergoing technical maintenance and is not accessible during this window. We apologize for any inconvenience and thank you for your patience.',
-  partial: 'Some features may be slow or briefly unavailable.',
-} as const
+const STATIC_MESSAGE =
+  'The system is undergoing technical maintenance and is not accessible during this window. We apologize for any inconvenience and thank you for your patience.'
 
 const dialog = ref(false)
 /** The window being edited; null while a new one is being made. */
@@ -190,7 +185,6 @@ const noticeAfterMinutes = ref<number | string>(30)
 const minStart = ref('')
 
 const form = reactive({
-  mode: 'full' as MaintenanceMode,
   startNow: true,
   startAt: '',
   durationMinutes: 120 as number | string,
@@ -250,7 +244,6 @@ function openCreate(startNow: boolean) {
   noticeAfterMinutes.value = 30
   minStart.value = isoToLocal(new Date(now.value))
   Object.assign(form, {
-    mode: 'full',
     startNow,
     startAt: isoToLocal(new Date(now.value + 60 * MINUTE)),
     durationMinutes: 120,
@@ -265,7 +258,6 @@ function openEdit(w: MaintenanceWindow) {
   noticeAfterMinutes.value = w.noticeAfterMinutes
   minStart.value = isoToLocal(new Date(now.value))
   Object.assign(form, {
-    mode: w.mode,
     startNow: false,
     startAt: isoToLocal(w.start),
     durationMinutes: Math.round((Date.parse(w.end) - Date.parse(w.start)) / MINUTE),
@@ -285,8 +277,9 @@ async function save() {
   try {
     // Both times as UTC instants (Z). The console used to send +03:00 for a typed start and Z for the end, and an
     // older Manage stores a time's own digits without converting them.
+    // The backend still takes a mode; the HMIS no longer looks at it, so every window is sent as full.
     const payload = {
-      mode: form.mode,
+      mode: 'full' as const,
       starts_at: new Date(startIso.value).toISOString(),
       ends_at: new Date(endIso.value).toISOString(),
       notice_after_minutes: Number(noticeAfterMinutes.value),
@@ -351,7 +344,6 @@ async function runConfirmed() {
 
 const headers = [
   { title: 'Window', key: 'start', sortable: false },
-  { title: 'Mode', key: 'mode', sortable: false },
   { title: 'Length', key: 'length', sortable: false },
   { title: 'Outcome', key: 'outcome', sortable: false },
   { title: '', key: 'actions', sortable: false, align: 'end' as const },
@@ -405,12 +397,7 @@ function outcomeOf(w: MaintenanceWindow) {
             <span class="textSecondary">({{ humanDuration(Date.parse(current.end) - Date.parse(current.start)) }})</span>
           </div>
           <p v-if="current.message" class="textSecondary mb-1 mt-1">“{{ current.message }}”</p>
-          <p class="textSecondary text-body-2 mb-0">
-            <template v-if="current.mode === 'full'">
-              Full lockout. Nobody can get in.
-            </template>
-            <template v-else>Partial — everyone keeps working behind a warning banner.</template>
-          </p>
+          <p class="textSecondary text-body-2 mb-0">Nobody can get in.</p>
         </div>
 
         <p v-else class="textSecondary mb-4">
@@ -458,11 +445,6 @@ function outcomeOf(w: MaintenanceWindow) {
           <div class="font-weight-medium">{{ fmtDateTime(item.start) }}</div>
           <span class="text-caption textSecondary">to {{ fmtTime(item.end) }} EAT</span>
         </template>
-        <template #item.mode="{ item }">
-          <v-chip size="small" :color="item.mode === 'full' ? 'error' : 'warning'" variant="tonal" label>
-            {{ item.mode === 'full' ? 'Full lockout' : 'Partial' }}
-          </v-chip>
-        </template>
         <template #item.length="{ item }">
           {{ humanDuration(Date.parse(item.end) - Date.parse(item.start)) }}
         </template>
@@ -506,13 +488,6 @@ function outcomeOf(w: MaintenanceWindow) {
       <v-card rounded="lg">
         <v-card-title class="text-h6 pt-5 px-5">{{ dialogTitle }}</v-card-title>
         <v-card-text class="px-5">
-          <!-- Mode -->
-          <div class="text-subtitle-2 mb-2">What happens to users</div>
-          <v-btn-toggle v-model="form.mode" mandatory divided variant="outlined" class="mb-5 w-100">
-            <v-btn value="full" class="flex-grow-1" prepend-icon="mdi-lock-outline">Full lockout</v-btn>
-            <v-btn value="partial" class="flex-grow-1" prepend-icon="mdi-alert-outline">Partial (banner only)</v-btn>
-          </v-btn-toggle>
-
           <!-- Start -->
           <div class="text-subtitle-2 mb-2">Starts</div>
           <v-radio-group v-if="!editing" v-model="form.startNow" inline density="compact" hide-details class="mb-2">
@@ -561,7 +536,7 @@ function outcomeOf(w: MaintenanceWindow) {
           <v-textarea
             v-model="form.message"
             label="Message to users (optional)"
-            :placeholder="STATIC_MESSAGE[form.mode]" persistent-placeholder
+            :placeholder="STATIC_MESSAGE" persistent-placeholder
             variant="outlined" density="compact" rows="3" counter="500" maxlength="500"
           />
 
@@ -573,8 +548,7 @@ function outcomeOf(w: MaintenanceWindow) {
           <v-spacer />
           <v-btn variant="text" :disabled="saving" @click="dialog = false">Cancel</v-btn>
           <v-btn
-            :color="form.mode === 'full' ? 'error' : 'warning'"
-            variant="flat" :loading="saving" :disabled="!canSave" @click="save"
+            color="error" variant="flat" :loading="saving" :disabled="!canSave" @click="save"
           >
             {{ editingId === null ? (form.startNow ? 'Activate now' : 'Schedule') : 'Save changes' }}
           </v-btn>
@@ -596,12 +570,7 @@ function outcomeOf(w: MaintenanceWindow) {
               <span class="textSecondary">({{ humanDuration(Date.parse(viewing.end) - Date.parse(viewing.start)) }})</span>
             </div>
           </div>
-          <div class="mb-2">
-            <template v-if="viewing.mode === 'full'">
-              Full lockout. Nobody can get in.
-            </template>
-            <template v-else>Partial: everyone keeps working behind a warning banner.</template>
-          </div>
+          <div class="mb-2">Nobody can get in.</div>
           <div class="mb-2">Message: {{ viewing.message ? `“${viewing.message}”` : 'the standard text' }}</div>
           <div class="mb-2">“Upgrade complete” notice: {{ viewing.noticeAfterMinutes }} minutes after it ends.</div>
           <div v-if="viewing.cancelledAt" class="mb-2">Cancelled {{ fmtDateTime(viewing.cancelledAt) }} EAT.</div>

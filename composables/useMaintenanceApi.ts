@@ -1,13 +1,11 @@
 import { useNuxtApp } from '#app'
 
-export type MaintenanceMode = 'full' | 'partial'
 /** Mirrors computePhase() in the HMIS frontend's utils/maintenanceWindow.ts. */
 export type MaintenancePhase = 'notice' | 'lock' | 'completed' | 'normal'
 
 export interface MaintenanceWindow {
   id: number
   enabled: boolean
-  mode: MaintenanceMode
   phase: MaintenancePhase
   /** ISO-8601 with an explicit +03:00 (EAT) offset. */
   start: string
@@ -29,7 +27,8 @@ export interface MaintenanceState {
 }
 
 export interface MaintenanceWindowInput {
-  mode: MaintenanceMode
+  /** The backend still requires it; the HMIS ignores it. Always 'full'. */
+  mode: 'full'
   starts_at: string
   ends_at: string
   notice_after_minutes?: number
